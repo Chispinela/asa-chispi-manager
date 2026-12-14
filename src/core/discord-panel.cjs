@@ -2,6 +2,7 @@ const {isIP,isIPv4}=require('node:net');
 const {createHash}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const path=require('node:path');
+const {mapLabel}=require('./catalog.cjs');
 
 const branding=['icon-256.png','discord-banner.png'];
 const attachments=branding.map((filename,id)=>({id,filename}));
@@ -60,7 +61,7 @@ function renderCards(manager,host,language){
     ];
     const names=rosterFields(roster,connected);
     if(ready&&!names.length)names.push({name:connected,value:empty});
-    const base={title:display(server.name,120),description:display(server.map),color,footer};
+    const base={title:display(server.name,120),description:display(mapLabel(server.map)),color,footer};
     cards.push({embed:{...base,fields:[...fields,...names.slice(0,5)]},branded:true});
     for(let index=5;index<names.length;index+=5){
       cards.push({embed:{...base,title:base.title+' · '+(Math.floor(index/5)+1),fields:names.slice(index,index+5)},branded:false});

@@ -19,6 +19,10 @@
 5. Pulsa **Instalar / actualizar ASA** en la tarjeta del servidor. Sigue el progreso en **Consola → Consola de SteamCMD**. Espera a que finalice la instalación de la aplicación de Steam `2430930`.
 6. Pulsa **Abrir servidor** y espera a que responda RCON. Busca el nombre del servidor en la lista de servidores no oficiales de ARK o conecta a la dirección del equipo y el puerto de juego. Si la partida será accesible desde Internet, revisa las reglas de Windows y del router para el tráfico de juego. No expongas el puerto de administración RCON a Internet.
 
+### Mapas DLC: Dragontopia, Astraeos y Lost Colony
+
+Dragontopia (diciembre de 2026) ya aparece en la lista de mapas como **Dragontopia (Dragontopia_WP) · DLC**. Para el servidor dedicado no hace falta ningún mod ni ajuste especial: basta con elegir ese mapa y tener los archivos del servidor actualizados con **Instalar / actualizar ASA** antes del primer arranque. Los jugadores necesitan el DLC de Dragontopia para domesticar sus criaturas y la misma versión del juego que el servidor. Lo mismo aplica a los otros mapas marcados como DLC. Para un mapa de mod o uno que aún no esté en la lista, escribe su paquete en **Paquete del mapa · custom** (por ejemplo `MiMapa_WP`).
+
 ## 3. Configurar y mantener
 
 - **Contraseña de entrada.** Detén el servidor y entra en **Configuración → Servidor y arranque**. Escribe la nueva contraseña, deja el campo vacío para conservar la actual o marca **Quitar contraseña del servidor**. Guarda y arranca el servidor.
@@ -27,7 +31,7 @@
 - **Clúster.** Desde **Clústeres**, elige un ID y una carpeta compartida de transferencias, añade los servidores detenidos y revisa las reglas de subida y descarga en los INI. En una migración, conserva el ID y la carpeta compartida que ya usa el clúster.
 - **Jugadores.** **Jugadores** combina la lista actual de RCON con el historial observado. Puedes leer un mundo guardado con el servidor detenido para recuperar información de jugadores y tribus cuando el formato lo permita. La lista de administradores usa IDs EOS. Los comandos de teletransporte que requieren un personaje se copian para ejecutarlos desde la consola de administrador del juego.
 - **Comandos.** Usa **Consola → Consola del juego** con el servidor en marcha. Por ejemplo, escribe `Broadcast El servidor se reiniciará en 10 minutos` y comprueba la respuesta.
-- **Respaldos.** En **Respaldos**, elige los días y escribe varias horas separadas por comas, por ejemplo `06:00, 18:00`. Se usa la hora local de Windows. Un respaldo puede detener y volver a arrancar los miembros del clúster para proteger los datos compartidos. Prueba las restauraciones antes de depender de ellas.
+- **Respaldos.** En **Respaldos**, elige los días y escribe varias horas separadas por comas, por ejemplo `06:00, 18:00`. Se usa la hora local de Windows. Un respaldo puede detener y volver a arrancar los miembros del clúster para proteger los datos compartidos. Prueba las restauraciones antes de depender de ellas. En **Preferencias → Copias automáticas a conservar por servidor** decides cuántas copias programadas y de seguridad se guardan (20 por defecto, 0 = todas). Las copias manuales nunca se borran solas.
 - **Plantillas.** Crea una plantilla desde el servidor de origen y aplícala desde el de destino. Las claves de identidad, puertos y contraseñas gestionadas se conservan en el destino. Revisa las claves de mods antes de compartir una plantilla.
 - **Importar HaruHost.** Guarda y detén el servidor, desactiva su reinicio automático en HaruHost y haz una copia externa. En **Importar servidor**, selecciona la raíz que contiene `ShooterGame`, examina la carpeta y revisa lo detectado. Consulta la [guía de migración](MIGRACION.md).
 
