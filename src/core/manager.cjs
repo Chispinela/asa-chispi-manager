@@ -8,7 +8,7 @@ const run=promisify(execFile);
 const ini=require('./ini.cjs');
 const rcon=require('./rcon.cjs');
 const schedules=require('./schedule.cjs');
-const {catalog,maps,flags}=require('./catalog.cjs');
+const {catalog,maps,mapInfo,mapLabel,flags}=require('./catalog.cjs');
 const steam=require('./steam.cjs');
 const {DiscordPanel,validPanelHost}=require('./discord-panel.cjs');
 const EXE=path.join('ShooterGame','Binaries','Win64','ArkAscendedServer.exe');
@@ -35,9 +35,9 @@ class Manager {
   constructor(dataDir,{encode=x=>x,decode=x=>x,notify=()=>{}}={}) {
     this.dir=dataDir;this.encode=encode;this.decode=decode;this.notify=notify;this.jobs=new Map();this.children=new Map();this.online=new Set();this.queues=new Map();this.logs=new Map();this.chat=[];this.discordCursor=discordCursorNow();this.discordError='';this.ticking=false;this.updateBusy=false;
     fs.mkdirSync(dataDir,{recursive:true});this.file=path.join(dataDir,'manager.json');
-    const empty={schema:1,servers:[],clusters:[],templates:[],schedules:[],players:{},events:[],settings:{language:'es',theme:'dark',steamcmd:'',botToken:'',channelId:'',discordInbound:false},backups:[]};
+    const empty={schema:1,servers:[],clusters:[],templates:[],schedules:[],players:{},events:[],settings:{language:'es',theme:'dark',steamcmd:'',botToken:'',channelId:'',discordInbound:false,backupRetention:20},backups:[]};
     if(exists(this.file)){try{this.state=this.decode(JSON.parse(fs.readFileSync(this.file,'utf8')));}catch(e){throw Error('Manager data could not be read. Preserve manager.json and manager.json.previous before recovery. '+e.message);}}else{this.state=empty;this.save();}
-    this.state={...empty,...this.state};
+    this.state={...empty,...this.state,settings:{...empty.settings,...this.state.settings}};
     this.discordPanel=new DiscordPanel(this);
     for(const s of this.state.servers)if(s.steamUpdate?.status==='running'){s.steamUpdate={...s.steamUpdate,status:'interrupted',error:'The manager closed before the update was confirmed.'};}
   }
@@ -78,7 +78,7 @@ class Manager {
     const value=(section,key,fallback)=>ini.get(gus,section,key)??fallback;
     const scripts=fs.readdirSync(folder).filter(n=>/\.(bat|cmd|ps1)$/i.test(n));let launch='';
     for(const file of scripts.slice(0,20)){const stat=fs.statSync(path.join(folder,file));if(stat.size<256000)launch+='\n'+fs.readFileSync(path.join(folder,file),'utf8');}
-    const map=launch.match(/([a-zA-Z0-9]+_WP)\b/)?.[1]||'';
+    const map=maps.find(id=>new RegExp(`\\b${id}\\b`,'i').test(launch))||launch.match(/([a-zA-Z0-9]+_WP)\b/)?.[1]||'';
     const find=(name,fallback)=>launch.match(new RegExp(`-${name}=(?:"([^"]+)"|([^\\s"\r\n]+))`,'i'))?.slice(1).find(Boolean)||fallback;
     const alt=launch.match(/\?AltSaveDirectoryName=([^?\s"]+)/i)?.[1]||'';
     return {folder,name:value('SessionSettings','SessionName',path.basename(folder)),map,port:Number(find('port',value('SessionSettings','Port',7777))),queryPort:Number(find('QueryPort',value('SessionSettings','QueryPort',27015))),rconPort:Number(value('ServerSettings','RCONPort',27020)),maxPlayers:Number(find('WinLiveMaxPlayers',70)),platform:find('ServerPlatform','ALL'),mods:validateMods(find('mods','')),passiveMods:validateMods(find('passivemods','')),rconEnabled:/true/i.test(value('ServerSettings','RCONEnabled','false')),adminConfigured:!!value('ServerSettings','ServerAdminPassword',''),detectedCluster:find('clusterid',''),detectedClusterFolder:find('ClusterDirOverride',''),altSave:alt,scripts,warnings:['HaruHost must be stopped before takeover.','Review map, launch arguments, ports and existing cluster settings.','Import registers the existing folder; INI files are not rewritten.']};
@@ -147,7 +147,7 @@ class Manager {
   }
   async stop(id){return this.exclusive(id,'stopping',()=>this.stopInternal(this.server(id)));}
   async restart(id){return this.exclusive(id,'restarting',async()=>{const s=this.server(id);await this.webhook(s,'restarting');await this.stopInternal(s);return this.startInternal(s);});}
-  async webhook(s,type){const d=s.discord||{},template=d.messages?.[type];if(!d.webhook||!template)return;try{await this.postWebhook(d.webhook,template.replaceAll('{server}',s.name).replaceAll('{map}',s.map).replaceAll('{time}',new Date().toLocaleString()),s.name);}catch(e){this.log(s.id,'Discord: '+e.message);this.event(s,'integration-error','Discord notification failed: '+e.message);}}
+  async webhook(s,type){const d=s.discord||{},template=d.messages?.[type];if(!d.webhook||!template)return;try{await this.postWebhook(d.webhook,template.replaceAll('{server}',s.name).replaceAll('{map}',mapLabel(s.map)).replaceAll('{time}',new Date().toLocaleString()),s.name);}catch(e){this.log(s.id,'Discord: '+e.message);this.event(s,'integration-error','Discord notification failed: '+e.message);}}
   async postWebhook(url,text,username='ASA Chispi Manager'){
     if(!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+$/.test(url))throw Error('Enter a valid Discord webhook URL.');
     const response=await fetch(url+'?wait=true',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:String(text).slice(0,1900),username:username.slice(0,80),allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Discord HTTP '+response.status);
@@ -234,8 +234,16 @@ class Manager {
       const metadata={schema:1,serverId:s.id,name:s.name,map:s.map,createdAt:new Date().toISOString(),clusterId:s.clusterId||'',clusterIncluded,reason};
       await fsp.writeFile(path.join(stage,'backup.json'),JSON.stringify(metadata,null,2));
       await run('tar.exe',['-cf',file,'-C',stage,'.'],{windowsHide:true,timeout:3600000,maxBuffer:1024*1024});
-      const digest=await this.fileHash(file),stat=await fsp.stat(file);const record={...metadata,id,file,sha256:digest,bytes:stat.size};this.state.backups.unshift(record);this.save();this.event(s,'backup','Backup completed and SHA-256 recorded.');await this.webhook(s,'backup');return record;
+      const digest=await this.fileHash(file),stat=await fsp.stat(file);const record={...metadata,id,file,sha256:digest,bytes:stat.size};this.state.backups.unshift(record);await this.pruneBackups(s);this.save();this.event(s,'backup','Backup completed and SHA-256 recorded.');await this.webhook(s,'backup');return record;
     }catch(e){if(exists(file))await fsp.unlink(file);throw e;}finally{await fsp.rm(stage,{recursive:true,force:true});}
+  }
+  // Keep only the newest N automatic backups per server (manual backups are never removed). 0 = unlimited.
+  async pruneBackups(s){
+    const keep=Number(this.state.settings.backupRetention??20);if(!Number.isInteger(keep)||keep<=0)return [];
+    const automatic=this.state.backups.filter(b=>b.serverId===s.id&&b.reason!=='manual');const removed=automatic.slice(keep);
+    for(const b of removed){try{if(b.file&&exists(b.file))await fsp.unlink(b.file);this.state.backups=this.state.backups.filter(x=>x!==b);}catch(e){this.log(s.id,'Backup cleanup: '+e.message);}}
+    if(removed.length)this.event(s,'backup-pruned',`${removed.length} old automatic backup(s) removed (keeping ${keep}).`);
+    return removed;
   }
   async assertNoLinks(dir){for(const entry of await fsp.readdir(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);const stat=await fsp.lstat(file);if(stat.isSymbolicLink())throw Error('Backup cannot include junctions or symlinks: '+file);if(stat.isDirectory())await this.assertNoLinks(file);}}
   async fileHash(file){return new Promise((resolve,reject)=>{const hash=crypto.createHash('sha256'),stream=fs.createReadStream(file);stream.on('data',d=>hash.update(d));stream.on('error',reject);stream.on('end',()=>resolve(hash.digest('hex')));});}
@@ -291,10 +299,12 @@ class Manager {
     try{for(const file of Object.keys(t.files))ini.write(this.configFile(s,file),file==='GameUserSettings.ini'?gus:t.files[file],previous[file].hash);}catch(e){for(const file of Object.keys(previous))ini.write(this.configFile(s,file),previous[file].text);throw e;}
     s.mods=[...t.mods];s.passiveMods=[...t.passiveMods];this.save();this.event(s,'template','Template '+t.name+' applied; identity and passwords retained.');
   });}
-  async refreshPlayers(id){const s=this.server(id),result=rcon.parsePlayers(await this.command(id,'ListPlayers')),ledger=this.state.players[id]||{};for(const p of Object.values(ledger))p.online=false;
+  async refreshPlayers(id){const s=this.server(id),result=rcon.parsePlayers(await this.command(id,'ListPlayers')),ledger=this.state.players[id]||{};const before=JSON.stringify(Object.values(ledger).map(p=>[p.accountId,p.online,p.name]));for(const p of Object.values(ledger))p.online=false;
     const now=new Date().toISOString();for(const p of result){ledger[p.accountId]={...ledger[p.accountId],...p,online:true,lastSeen:now,firstSeen:ledger[p.accountId]?.firstSeen||now};}
     if(s.playerSnapshot){const stat=await fsp.stat(s.playerSnapshot);if(stat.size>16*1024*1024)throw Error('Player snapshot exceeds 16 MB.');const snapshot=JSON.parse(await fsp.readFile(s.playerSnapshot,'utf8'));if(!Array.isArray(snapshot.players))throw Error('Player snapshot must contain a players array.');for(const p of snapshot.players){if(!/^[a-zA-Z0-9_-]{10,100}$/.test(p.accountId))continue;ledger[p.accountId]={...(ledger[p.accountId]||{accountId:p.accountId,online:false}),characterName:cleanString(p.characterName||'',120),playerId:/^\d+$/.test(String(p.playerId))?String(p.playerId):'',tribeName:cleanString(p.tribeName||'',120),tribeId:/^\d+$/.test(String(p.tribeId))?String(p.tribeId):'',metadataSource:'snapshot',metadataAt:new Date(stat.mtime).toISOString()};}}
-    this.state.players[id]=ledger;this.online.add(id);this.save();return Object.values(ledger);
+    const changed=s.playerSnapshot||!this.state.players[id]||before!==JSON.stringify(Object.values(ledger).map(p=>[p.accountId,p.online,p.name]));
+    // lastSeen is kept in memory every tick; disk is written only when the online roster changes (or every 5 minutes).
+    this.state.players[id]=ledger;this.online.add(id);if(changed||!this.playersSavedAt||Date.now()-this.playersSavedAt>300000){this.playersSavedAt=Date.now();this.save();}return Object.values(ledger);
   }
   async readSave(id,file,readerRoot){return this.exclusiveGroup(id,'reading',async()=>{
     const s=this.server(id);await this.assertStopped(s);file=path.resolve(cleanString(file,2000));const saved=path.join(s.folder,'ShooterGame','Saved');if(!canonical(file).startsWith(canonical(saved)+path.sep)||path.extname(file).toLowerCase()!=='.ark')throw Error('Choose a .ark world inside this server’s Saved folder.');
@@ -325,6 +335,7 @@ class Manager {
       if(p.discordPanelAddress&&!validPanelHost(p.discordPanelAddress))throw Error('Enter an IP address or domain without a port or URL.');
     }
     p.discordPanelAutoIp=!!p.discordPanelAutoIp;
+    if('backupRetention' in data){p.backupRetention=Number(data.backupRetention);if(!Number.isInteger(p.backupRetention)||p.backupRetention<0||p.backupRetention>500)throw Error('Automatic backups to keep: 0–500 (0 = unlimited).');}
     cleanString(p.botToken,300);cleanString(p.steamcmd,1500);
     this.state.settings=p;
     if(['channelId','botToken','discordInbound','discordGuildId'].some(key=>p[key]!==previous[key])){
@@ -354,7 +365,7 @@ class Manager {
       // ASA's RCON format may vary. Preserve the reported name instead of inventing character metadata.
       const m=raw.match(/^(?:\[[^\]]+\]\s*)?(.+?):\s*(.+)$/);if(!m)continue;
       const reportedName=m[1].trim(),message=m[2].trim();if(/\[ASA-Bridge\]/.test(raw))continue;const known=Object.values(this.state.players[s.id]||{}).find(p=>p.name===reportedName);const name=known?.characterName||reportedName.match(/\(([^()]+)\)\s*$/)?.[1]||reportedName;
-      const formatted=`${name} (${s.map}): ${message}`;this.chat.push({at:new Date().toISOString(),serverId:s.id,name,map:s.map,message});this.chat=this.chat.slice(-300);
+      const formatted=`${name} (${mapLabel(s.map)}): ${message}`;this.chat.push({at:new Date().toISOString(),serverId:s.id,name,map:s.map,message});this.chat=this.chat.slice(-300);
       if(s.discord?.chat){if(s.discord.webhook)await this.postWebhook(s.discord.webhook,formatted,s.name);else if(this.state.settings.botToken&&this.state.settings.channelId)await this.postBotChat(formatted);}
       if(s.bridgeGroup){for(const other of this.state.servers.filter(x=>x.id!==s.id&&x.pid&&!this.jobs.has(x.id)&&x.bridgeGroup===s.bridgeGroup)){await this.command(other.id,'ServerChat [ASA-Bridge] '+formatted.slice(0,800)).catch(e=>this.log(other.id,e.message));}}
     }
@@ -382,7 +393,7 @@ class Manager {
           const response=await this.command(s.id,`ServerChat [ASA-Bridge] ${name} (Discord): ${content}`);
           if(/unknown command|unrecognized command|command not found/i.test(response))throw Error('ARK rejected ServerChat.');
           this.chat.push({at:new Date().toISOString(),serverId:s.id,name,map:'Discord',message:content});
-          this.chat=this.chat.slice(-200);
+          this.chat=this.chat.slice(-300);
         }catch(e){this.discordError=e.message;this.log(s.id,'Discord: '+e.message);}
       }
     }
@@ -416,7 +427,7 @@ class Manager {
   }
   async snapshot(){
     for(const s of this.state.servers){const output=[path.join(this.dir,'logs',s.id+'.log'),path.join(s.folder,'ShooterGame','Saved','Logs','ShooterGame.log')].filter(exists);if(output.length){const file=output.at(-1),fd=fs.openSync(file,'r');try{const size=fs.fstatSync(fd).size,buffer=Buffer.alloc(Math.min(size,64000));fs.readSync(fd,buffer,0,buffer.length,Math.max(0,size-buffer.length));this.logs.set(s.id,[buffer.toString('utf8'),...(this.logs.get(s.id)||[]).filter(x=>x.startsWith('RCON:')||x.startsWith('Discord:')).slice(-20)]);}finally{fs.closeSync(fd);}}}
-    return {...this.state,players:Object.fromEntries(Object.entries(this.state.players).map(([id,ps])=>[id,Object.values(ps).map(p=>({...p,online:!!p.online&&this.online.has(id)}))])),servers:this.state.servers.map(s=>({...s,status:this.jobs.get(s.id)||(s.pid?(this.online.has(s.id)?'running':'starting'):'stopped'),version:this.version(s),playerCount:this.online.has(s.id)?Object.values(this.state.players[s.id]||{}).filter(p=>p.online).length:null})),catalog,maps,flags,logs:Object.fromEntries(this.logs),chat:this.chat,discordError:this.discordError,discordPanelStatus:this.discordPanel.status,dataDir:this.dir,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
+    return {...this.state,players:Object.fromEntries(Object.entries(this.state.players).map(([id,ps])=>[id,Object.values(ps).map(p=>({...p,online:!!p.online&&this.online.has(id)}))])),servers:this.state.servers.map(s=>({...s,status:this.jobs.get(s.id)||(s.pid?(this.online.has(s.id)?'running':'starting'):'stopped'),version:this.version(s),playerCount:this.online.has(s.id)?Object.values(this.state.players[s.id]||{}).filter(p=>p.online).length:null})),catalog,maps,mapInfo,flags,logs:Object.fromEntries(this.logs),chat:this.chat,discordError:this.discordError,discordPanelStatus:this.discordPanel.status,dataDir:this.dir,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
 }
 for(const name of ['create','importServer','cluster','detachCluster']){const original=Manager.prototype[name];Manager.prototype[name]=async function(...args){if(this.fleetBusy||this.jobs.size)throw Error('Wait for the current operation before changing the server list or cluster.');this.fleetBusy=true;try{return await original.apply(this,args);}finally{this.fleetBusy=false;}};}
