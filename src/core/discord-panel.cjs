@@ -4,17 +4,21 @@ const {readFileSync}=require('node:fs');
 const path=require('node:path');
 const {mapLabel}=require('./catalog.cjs');
 
-const branding=['icon-256.png','discord-banner.png'];
-const attachments=branding.map((filename,id)=>({id,filename}));
+const schedules=require('./schedule.cjs');
+
+const ASSETS={thumbnail:'icon-256.png',image:'discord-banner.png'};
+const FULL=['thumbnail','image'],THUMB=['thumbnail'];
 
 const words={
-  en:['Server status','Online','Offline','Starting or no response','Players','Nobody connected','Address unavailable','Version','No servers configured','Status','Active since','Connect','Connected players','Live updates'],
-  es:['Estado de los servidores','En línea','Apagado','Iniciando o sin respuesta','Jugadores','Nadie conectado','Dirección no disponible','Versión','No hay servidores configurados','Estado','Activo desde','Dirección de conexión','Jugadores conectados','Actualización automática'],
-  pt:['Estado dos servidores','Online','Desligado','A iniciar ou sem resposta','Jogadores','Ninguém ligado','Endereço indisponível','Versão','Nenhum servidor configurado','Estado','Ativo desde','Endereço de ligação','Jogadores ligados','Atualização automática'],
-  ru:['Состояние серверов','В сети','Выключен','Запускается или не отвечает','Игроки','Никого нет в сети','Адрес недоступен','Версия','Нет настроенных серверов','Статус','Запущен с','Адрес подключения','Подключённые игроки','Автоматическое обновление'],
-  zh:['服务器状态','在线','离线','启动中或无响应','玩家','无人在线','地址不可用','版本','未配置服务器','状态','启动时间','连接地址','在线玩家','自动更新'],
-  ja:['サーバーの状態','オンライン','停止中','起動中または応答なし','プレイヤー','接続中のプレイヤーなし','アドレス取得不可','バージョン','サーバー未設定','状態','稼働開始','接続先','接続中のプレイヤー','自動更新']
+  en:{title:'Server status',online:'Online',offline:'Offline',starting:'Starting or no response',players:'Players',empty:'Nobody connected',noAddress:'Address unavailable',version:'Version',noServers:'No servers configured',status:'Status',active:'Active since',connect:'Connect',connected:'Connected players',updated:'Live updates',updating:'Updating',restarting:'Restarting',stopping:'Shutting down',backup:'Backing up',cluster:'Cluster',next:'Next scheduled',restart:'Restart',update:'Update',stop:'Shutdown',in:'in',mods:'Mods',summary:'{online}/{total} servers online · {players} players connected',total:'Total players'},
+  es:{title:'Estado de los servidores',online:'En línea',offline:'Apagado',starting:'Iniciando o sin respuesta',players:'Jugadores',empty:'Nadie conectado',noAddress:'Dirección no disponible',version:'Versión',noServers:'No hay servidores configurados',status:'Estado',active:'Activo desde',connect:'Dirección de conexión',connected:'Jugadores conectados',updated:'Actualización automática',updating:'Actualizando',restarting:'Reiniciando',stopping:'Apagándose',backup:'Haciendo copia de seguridad',cluster:'Clúster',next:'Próximo programado',restart:'Reinicio',update:'Actualización',stop:'Apagado',in:'en',mods:'Mods',summary:'{online}/{total} servidores en línea · {players} jugadores conectados',total:'Jugadores totales'},
+  pt:{title:'Estado dos servidores',online:'Online',offline:'Desligado',starting:'A iniciar ou sem resposta',players:'Jogadores',empty:'Ninguém ligado',noAddress:'Endereço indisponível',version:'Versão',noServers:'Nenhum servidor configurado',status:'Estado',active:'Ativo desde',connect:'Endereço de ligação',connected:'Jogadores ligados',updated:'Atualização automática',updating:'A atualizar',restarting:'A reiniciar',stopping:'A desligar',backup:'A criar cópia de segurança',cluster:'Cluster',next:'Próximo agendado',restart:'Reinício',update:'Atualização',stop:'Encerramento',in:'dentro de',mods:'Mods',summary:'{online}/{total} servidores online · {players} jogadores ligados',total:'Total de jogadores'},
+  ru:{title:'Состояние серверов',online:'В сети',offline:'Выключен',starting:'Запускается или не отвечает',players:'Игроки',empty:'Никого нет в сети',noAddress:'Адрес недоступен',version:'Версия',noServers:'Нет настроенных серверов',status:'Статус',active:'Запущен с',connect:'Адрес подключения',connected:'Подключённые игроки',updated:'Автоматическое обновление',updating:'Обновляется',restarting:'Перезапускается',stopping:'Выключается',backup:'Резервное копирование',cluster:'Кластер',next:'Следующее по расписанию',restart:'Перезапуск',update:'Обновление',stop:'Выключение',in:'через',mods:'Моды',summary:'Серверов в сети: {online}/{total} · игроков: {players}',total:'Всего игроков'},
+  zh:{title:'服务器状态',online:'在线',offline:'离线',starting:'启动中或无响应',players:'玩家',empty:'无人在线',noAddress:'地址不可用',version:'版本',noServers:'未配置服务器',status:'状态',active:'启动时间',connect:'连接地址',connected:'在线玩家',updated:'自动更新',updating:'正在更新',restarting:'正在重启',stopping:'正在关闭',backup:'正在备份',cluster:'集群',next:'下次计划',restart:'重启',update:'更新',stop:'关闭',in:'',mods:'模组',summary:'{online}/{total} 台服务器在线 · {players} 名玩家在线',total:'玩家总数'},
+  ja:{title:'サーバーの状態',online:'オンライン',offline:'停止中',starting:'起動中または応答なし',players:'プレイヤー',empty:'接続中のプレイヤーなし',noAddress:'アドレス取得不可',version:'バージョン',noServers:'サーバー未設定',status:'状態',active:'稼働開始',connect:'接続先',connected:'接続中のプレイヤー',updated:'自動更新',updating:'更新中',restarting:'再起動中',stopping:'停止処理中',backup:'バックアップ中',cluster:'クラスター',next:'次の予定',restart:'再起動',update:'更新',stop:'停止',in:'',mods:'MOD',summary:'オンライン {online}/{total} 台 · プレイヤー {players} 人',total:'プレイヤー合計'}
 };
+
+const COLORS={online:0x2dc98a,countdown:0xf5c542,starting:0xe5a53e,busy:0x4f8ff7,offline:0xdf405a,summary:0x9260df};
 
 function validPanelHost(value){
   return value.length<=253&&(isIP(value)||value.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)));
@@ -22,6 +26,14 @@ function validPanelHost(value){
 
 function display(value,length=100){
   return String(value).replace(/[\r\n\t]/g,' ').slice(0,length).replace(/[\\`*_~|<>\[\]]/g,'\\$&');
+}
+
+const stamp=(value,style='R')=>{const ms=value instanceof Date?value.getTime():Date.parse(value);return Number.isFinite(ms)?`<t:${Math.floor(ms/1000)}:${style}>`:'—';};
+
+function bar(count,max){
+  if(!max)return '';
+  const filled=Math.min(10,Math.round(count/max*10));
+  return '▰'.repeat(filled)+'▱'.repeat(10-filled);
 }
 
 function rosterFields(roster,label){
@@ -39,35 +51,89 @@ function rosterFields(roster,label){
   return fields;
 }
 
-function renderCards(manager,host,language){
-  const [title,online,offline,unavailable,players,empty,noAddress,version,noServers,status,active,connect,connected,updated]=words[language]||words.en;
-  const footer={text:'ASA Chispi Manager · '+updated};
-  if(!manager.state.servers.length)return [{embed:{title,description:noServers,color:0x9260df,footer},branded:true}];
-  const cards=[];
-  for(const server of manager.state.servers){
-    const ready=server.pid&&manager.online.has(server.id)&&!manager.jobs.has(server.id);
-    const roster=ready?Object.values(manager.state.players[server.id]||{}).filter(p=>p.online):[];
-    const address=host?`${isIP(host)===6?'['+host+']':host}:${server.port}`:'';
-    const gameVersion=manager.version(server).gameVersion;
-    const started=server.pid?Date.parse(server.startedAt):NaN;
-    const statusText=ready?'🟢 '+online:server.pid?'🟠 '+unavailable:'🔴 '+offline;
-    const color=ready?0x2dc98a:server.pid?0xe5a53e:0xdf405a;
-    const fields=[
-      {name:status,value:statusText,inline:true},
-      {name:players,value:`\`${server.pid&&!ready?'—':roster.length}/${server.maxPlayers}\``,inline:true},
-      {name:version,value:gameVersion?`\`${gameVersion}\``:'—',inline:true},
-      {name:active,value:Number.isFinite(started)?`<t:${Math.floor(started/1000)}:R>`:'—'},
-      {name:connect,value:address?`\`${address}\``:noAddress}
-    ];
-    const names=rosterFields(roster,connected);
-    if(ready&&!names.length)names.push({name:connected,value:empty});
-    const base={title:display(server.name,120),description:display(mapLabel(server.map)),color,footer};
-    cards.push({embed:{...base,fields:[...fields,...names.slice(0,5)]},branded:true});
-    for(let index=5;index<names.length;index+=5){
-      cards.push({embed:{...base,title:base.title+' · '+(Math.floor(index/5)+1),fields:names.slice(index,index+5)},branded:false});
-    }
+// Everything the panel shows about one server, computed once per update.
+function describe(manager,server,host,w,now){
+  const job=manager.jobs.get(server.id),plan=manager.plans?.get(server.id),timer=manager.countdowns?.get(server.id);
+  const ready=Boolean(server.pid&&manager.online.has(server.id)&&!job);
+  const roster=ready?Object.values(manager.state.players[server.id]||{}).filter(p=>p.online):[];
+  let kind,text;
+  if(job==='updating'||(!server.pid&&['queued','updating'].includes(plan?.phase))){kind='busy';text='🔵 '+w.updating;}
+  else if(job==='backup'){kind='busy';text='💾 '+w.backup;}
+  else if(job==='restarting'){kind='starting';text='🔄 '+w.restarting;}
+  else if(job==='stopping'||plan?.phase==='stopping'){kind='starting';text='🟠 '+w.stopping;}
+  else if(ready&&timer){kind='countdown';text=`⏳ ${w[timer.action]||w.restart} ${w.in} ${stamp(new Date(timer.endsAt))}`.replace('  ',' ');}
+  else if(ready){kind='online';text='🟢 '+w.online;}
+  else if(server.pid||job==='starting'){kind='starting';text='🟡 '+w.starting;}
+  else{kind='offline';text='🔴 '+w.offline;}
+  const address=host?`${isIP(host)===6?'['+host+']':host}:${server.port}`:'';
+  let next=null;
+  for(const schedule of manager.state.schedules||[]){
+    if(schedule.serverId!==server.id||!['restart','update'].includes(schedule.action))continue;
+    const at=schedules.nextRun(schedule,new Date(now));
+    if(at&&(!next||at<next.at))next={at,action:schedule.action};
+  }
+  return {server,ready,roster,kind,text,address,next,cluster:(manager.state.clusters||[]).find(c=>c.id===server.clusterId),gameVersion:manager.version(server).gameVersion};
+}
+
+function serverCard(info,w,footer,media){
+  const {server,ready,roster}=info;
+  const started=server.pid?Date.parse(server.startedAt):NaN;
+  const count=server.pid&&!ready?'—':roster.length;
+  const fields=[
+    {name:w.status,value:info.text,inline:true},
+    {name:w.players,value:`\`${count}/${server.maxPlayers}\``+(ready?'\n'+bar(roster.length,server.maxPlayers):''),inline:true},
+    {name:w.version,value:info.gameVersion?`\`${info.gameVersion}\``:'—',inline:true},
+    {name:w.active,value:Number.isFinite(started)?stamp(new Date(started)):'—',inline:true},
+    {name:w.connect,value:info.address?`\`${info.address}\``:w.noAddress,inline:true}
+  ];
+  if(info.cluster)fields.push({name:w.cluster,value:display(info.cluster.name,100),inline:true});
+  if(server.mods?.length)fields.push({name:w.mods,value:String(server.mods.length),inline:true});
+  if(info.next)fields.push({name:w.next,value:`${w[info.next.action]} · ${stamp(info.next.at,'f')} (${stamp(info.next.at)})`,inline:true});
+  const names=rosterFields(roster,w.connected);
+  if(ready&&!names.length)names.push({name:w.connected,value:w.empty});
+  const base={title:display(server.name,120),description:display(mapLabel(server.map)),color:COLORS[info.kind],footer};
+  const cards=[{embed:{...base,fields:[...fields,...names.slice(0,5)]},media}];
+  for(let index=5;index<names.length;index+=5){
+    cards.push({embed:{...base,title:base.title+' · '+(Math.floor(index/5)+1),fields:names.slice(index,index+5)},media:[]});
   }
   return cards;
+}
+
+function summaryLine(list,w){
+  const online=list.filter(i=>i.ready).length,players=list.reduce((n,i)=>n+i.roster.length,0);
+  return w.summary.replace('{online}',online).replace('{total}',list.length).replace('{players}',players);
+}
+
+function compactField(info,w){
+  const {server,ready,roster}=info;
+  const parts=[info.text,`👥 \`${server.pid&&!ready?'—':roster.length}/${server.maxPlayers}\``];
+  if(info.address)parts.push(`\`${info.address}\``);
+  if(info.gameVersion)parts.push('v'+display(info.gameVersion,20));
+  let value=parts.join(' · ');
+  if(info.next)value+=`\n${w.next}: ${w[info.next.action]} ${stamp(info.next.at)}`;
+  if(roster.length){
+    const names=roster.map(p=>display(p.characterName||p.name||'—',40)).join(', ');
+    value+='\n'+(names.length>700?names.slice(0,700)+'…':names);
+  }
+  return {name:display(`${server.name} · ${mapLabel(server.map)}`,250),value:value.slice(0,1024)};
+}
+
+function renderCards(manager,host,language,mode='cards',now=Date.now()){
+  const w=words[language]||words.en;
+  const footer={text:'ASA Chispi Manager · '+w.updated};
+  if(!manager.state.servers.length)return [{embed:{title:w.title,description:w.noServers,color:COLORS.summary,footer},media:FULL}];
+  const list=manager.state.servers.map(server=>describe(manager,server,host,w,now));
+  if(mode==='compact'){
+    const cards=[];
+    for(let index=0;index<list.length;index+=10){
+      const fields=list.slice(index,index+10).map(info=>compactField(info,w));
+      cards.push({embed:{title:w.title+(index?' · '+(index/10+1):''),description:index?'':summaryLine(list,w),color:list.some(i=>i.ready)?COLORS.online:COLORS.summary,fields,footer},media:index?[]:FULL});
+    }
+    return cards;
+  }
+  if(list.length===1)return serverCard(list[0],w,footer,FULL);
+  const summary={embed:{title:w.title,description:summaryLine(list,w),color:COLORS.summary,footer,fields:list.slice(0,25).map(info=>({name:display(info.server.name,120),value:`${info.text} · 👥 ${info.server.pid&&!info.ready?'—':info.roster.length}/${info.server.maxPlayers}`,inline:true}))},media:FULL};
+  return [summary,...list.flatMap(info=>serverCard(info,w,footer,THUMB))];
 }
 
 class DiscordPanel{
@@ -94,30 +160,30 @@ class DiscordPanel{
 
   async writeCard(route,method,card,payload,id){
     const send=body=>this.manager.discordRequest(route,{method,body});
-    if(!card.branded){
+    const wanted=card.media||[];
+    if(!wanted.length){
       const message=await send(JSON.stringify({...payload,attachments:[]}));
       this.media.delete(id);
       return message;
     }
     const retained=this.media.get(id);
-    if(retained)return send(JSON.stringify({...payload,embeds:[{...payload.embeds[0],...retained}]}));
-    const embed={...payload.embeds[0],
-      thumbnail:{url:'attachment://'+branding[0]},
-      image:{url:'attachment://'+branding[1]}
-    };
+    if(retained&&Object.keys(retained).sort().join()===[...wanted].sort().join())return send(JSON.stringify({...payload,embeds:[{...payload.embeds[0],...retained}]}));
+    const embed={...payload.embeds[0]},attachments=wanted.map((field,index)=>({id:index,filename:ASSETS[field]}));
+    for(const field of wanted)embed[field]={url:'attachment://'+ASSETS[field]};
     const form=new FormData();
     form.set('payload_json',JSON.stringify({...payload,embeds:[embed],attachments}));
-    for(const [index,filename] of branding.entries()){
-      const bytes=readFileSync(path.join(__dirname,'..','..','assets',filename));
-      form.set(`files[${index}]`,new Blob([bytes],{type:'image/png'}),filename);
+    for(const [index,field] of wanted.entries()){
+      const bytes=readFileSync(path.join(__dirname,'..','..','assets',ASSETS[field]));
+      form.set(`files[${index}]`,new Blob([bytes],{type:'image/png'}),ASSETS[field]);
     }
     const message=await send(form);
     // Discord resolves inline attachments to CDN URLs and can omit them from the attachments array.
-    const [thumbnail,image]=['thumbnail','image'].map(field=>{
+    const found={};
+    for(const field of wanted){
       const url=message.embeds?.[0]?.[field]?.url?.split('?')[0];
-      return url?.startsWith('https://cdn.discordapp.com/attachments/')?{url}:null;
-    });
-    if(thumbnail&&image)this.media.set(message.id,{thumbnail,image});
+      if(url?.startsWith('https://cdn.discordapp.com/attachments/'))found[field]={url};
+    }
+    if(Object.keys(found).length===wanted.length)this.media.set(message.id,found);else this.media.delete(message.id);
     return message;
   }
 
@@ -131,7 +197,8 @@ class DiscordPanel{
     const current=()=>m.state.settings.discordPanelChannelId===channel&&
       m.state.settings.discordGuildId===settings.discordGuildId&&m.state.settings.botToken===settings.botToken&&
       m.state.settings.discordPanelAddress===settings.discordPanelAddress&&
-      m.state.settings.discordPanelAutoIp===settings.discordPanelAutoIp;
+      m.state.settings.discordPanelAutoIp===settings.discordPanelAutoIp&&
+      m.state.settings.discordPanelMode===settings.discordPanelMode;
     try{
       if(this.channel?.key!==key||now>=this.channel.expires){
         const info=await m.discordRequest('/channels/'+channel);
@@ -141,7 +208,7 @@ class DiscordPanel{
       }
       const host=await this.publicHost(settings,now);
       if(!current())return;
-      const pages=renderCards(m,host,settings.language);
+      const pages=renderCards(m,host,settings.language,settings.discordPanelMode,now);
       const contentKey=JSON.stringify(pages);
       if(this.last?.key===key&&this.last.contentKey===contentKey&&now-this.last.at<60000)return;
       const ids=(m.state.discordPanelMessages??={})[channel]??=[];
@@ -180,4 +247,4 @@ class DiscordPanel{
   }
 }
 
-module.exports={DiscordPanel,validPanelHost};
+module.exports={DiscordPanel,validPanelHost,renderCards};

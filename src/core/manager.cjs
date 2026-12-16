@@ -11,6 +11,7 @@ const schedules=require('./schedule.cjs');
 const {catalog,maps,mapInfo,mapLabel,flags}=require('./catalog.cjs');
 const steam=require('./steam.cjs');
 const {DiscordPanel,validPanelHost}=require('./discord-panel.cjs');
+const countdown=require('./countdown.cjs');
 const EXE=path.join('ShooterGame','Binaries','Win64','ArkAscendedServer.exe');
 const CONFIG=path.join('ShooterGame','Saved','Config','WindowsServer');
 const cleanString=(v,max=500)=>{if(typeof v!=='string'||v.length>max||/[\0\r\n]/.test(v))throw Error('Invalid text value.');return v;};
@@ -33,9 +34,9 @@ function argsFor(s,cluster) {
 }
 class Manager {
   constructor(dataDir,{encode=x=>x,decode=x=>x,notify=()=>{}}={}) {
-    this.dir=dataDir;this.encode=encode;this.decode=decode;this.notify=notify;this.jobs=new Map();this.children=new Map();this.online=new Set();this.queues=new Map();this.logs=new Map();this.chat=[];this.discordCursor=discordCursorNow();this.discordError='';this.ticking=false;this.updateBusy=false;
+    this.dir=dataDir;this.encode=encode;this.decode=decode;this.notify=notify;this.jobs=new Map();this.children=new Map();this.online=new Set();this.queues=new Map();this.logs=new Map();this.chat=[];this.discordCursor=discordCursorNow();this.discordError='';this.ticking=false;this.updateBusy=false;this.countdowns=new Map();this.plans=new Map();this.sleep=wait;this.now=()=>Date.now();
     fs.mkdirSync(dataDir,{recursive:true});this.file=path.join(dataDir,'manager.json');
-    const empty={schema:1,servers:[],clusters:[],templates:[],schedules:[],players:{},events:[],settings:{language:'es',theme:'dark',steamcmd:'',botToken:'',channelId:'',discordInbound:false,backupRetention:20},backups:[]};
+    const empty={schema:1,servers:[],clusters:[],templates:[],schedules:[],players:{},events:[],settings:{language:'es',theme:'dark',steamcmd:'',botToken:'',channelId:'',discordInbound:false,backupRetention:20,restartWarnings:[...countdown.DEFAULT_WARNINGS],restartMessage:'',skipWarningsWhenEmpty:true,discordPanelMode:'cards'},backups:[]};
     if(exists(this.file)){try{this.state=this.decode(JSON.parse(fs.readFileSync(this.file,'utf8')));}catch(e){throw Error('Manager data could not be read. Preserve manager.json and manager.json.previous before recovery. '+e.message);}}else{this.state=empty;this.save();}
     this.state={...empty,...this.state,settings:{...empty.settings,...this.state.settings}};
     this.discordPanel=new DiscordPanel(this);
@@ -49,7 +50,7 @@ class Manager {
   async processes(){if(process.platform!=='win32')return []; const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Get-CimInstance Win32_Process -Filter \"Name='ArkAscendedServer.exe'\" | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress"],{windowsHide:true,maxBuffer:4*1024*1024});if(!stdout.trim())return [];const data=JSON.parse(stdout);return Array.isArray(data)?data:[data];}
   async refreshProcesses(){const processes=await this.processes();if(processes.some(p=>!p.ExecutablePath))throw Error('A running ASA process cannot be identified. Use the Windows account that owns the servers.');this.processesCache=processes;for(const s of this.state.servers){const p=processes.find(p=>canonical(p.ExecutablePath)===canonical(path.join(s.folder,EXE)));if(p){if(s.pid!==p.ProcessId)s.readyNotified=false;s.pid=p.ProcessId;const value=p.CreationDate;const legacy=String(value||'').match(/\/Date\((\d+)/);s.startedAt=legacy?new Date(Number(legacy[1])).toISOString():value||s.startedAt;}else{s.pid=null;s.readyNotified=false;this.online.delete(s.id);}}return processes;}
   async assertStopped(s){await this.refreshProcesses();if(s.pid)throw Error('Stop the server first.');}
-  async exclusive(id,operation,fn){if(this.fleetBusy||this.jobs.has(id))throw Error('Another operation is already in progress for this server.');this.jobs.set(id,operation);try{return await fn();}finally{this.jobs.delete(id);}}
+  async exclusive(id,operation,fn){if(this.fleetBusy||this.jobs.has(id))throw Error('Another operation is already in progress for this server.');if(this.countdowns.has(id))throw Error('A countdown is running for this server. Cancel it first.');this.jobs.set(id,operation);try{return await fn();}finally{this.jobs.delete(id);}}
   async validateFolder(folder,{creating=false}={}) {
     if(typeof folder!=='string'||!folder.trim())throw Error('Choose a server folder.');
     folder=path.resolve(cleanString(folder,1500));const parsed=path.parse(folder);
@@ -147,7 +148,7 @@ class Manager {
   }
   async stop(id){return this.exclusive(id,'stopping',()=>this.stopInternal(this.server(id)));}
   async restart(id){return this.exclusive(id,'restarting',async()=>{const s=this.server(id);await this.webhook(s,'restarting');await this.stopInternal(s);return this.startInternal(s);});}
-  async webhook(s,type){const d=s.discord||{},template=d.messages?.[type];if(!d.webhook||!template)return;try{await this.postWebhook(d.webhook,template.replaceAll('{server}',s.name).replaceAll('{map}',mapLabel(s.map)).replaceAll('{time}',new Date().toLocaleString()),s.name);}catch(e){this.log(s.id,'Discord: '+e.message);this.event(s,'integration-error','Discord notification failed: '+e.message);}}
+  async webhook(s,type,extra={}){const d=s.discord||{},template=d.messages?.[type];if(!d.webhook||!template)return;try{await this.postWebhook(d.webhook,template.replaceAll('{server}',s.name).replaceAll('{map}',mapLabel(s.map)).replaceAll('{time}',new Date().toLocaleString()).replaceAll('{remaining}',extra.remaining||''),s.name);}catch(e){this.log(s.id,'Discord: '+e.message);this.event(s,'integration-error','Discord notification failed: '+e.message);}}
   async postWebhook(url,text,username='ASA Chispi Manager'){
     if(!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+$/.test(url))throw Error('Enter a valid Discord webhook URL.');
     const response=await fetch(url+'?wait=true',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:String(text).slice(0,1900),username:username.slice(0,80),allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Discord HTTP '+response.status);
@@ -320,10 +321,10 @@ class Manager {
   async playerMetadata(id,data){const ledger=this.state.players[id]||{},original=ledger[data.accountId];if(!original)throw Error('Player not found.');const p={...original};for(const key of ['characterName','tribeName'])p[key]=cleanString(data[key]||'',120);for(const key of ['playerId','tribeId']){if(data[key]&&!/^\d+$/.test(data[key]))throw Error('Game and tribe IDs must be numeric.');p[key]=data[key]||'';}p.metadataSource='manual';p.metadataAt=new Date().toISOString();ledger[data.accountId]=p;this.save();return p;}
   async admin(id,{accountId,enabled}){return this.exclusive(id,'admin',async()=>{const s=this.server(id);await this.assertStopped(s);if(!/^[a-zA-Z0-9]{32}$/.test(accountId))throw Error('ASA admin whitelist requires the 32-character EOS account ID.');const file=path.join(s.folder,'ShooterGame','Saved','AllowedCheaterSteamIDs.txt');let ids=ini.read(file).text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);ids=ids.filter(x=>x!==accountId);if(enabled)ids.push(accountId);ini.write(file,ids.join('\r\n')+'\r\n');this.event(s,'admin','Admin whitelist updated for the selected account. Restart required.');});}
   async playerAction(id,{action,accountId}){const p=this.state.players[id]?.[accountId];if(!p)throw Error('Player not found.');if(!/^[a-zA-Z0-9_-]+$/.test(accountId))throw Error('Invalid account ID.');const commands={kick:'KickPlayer',ban:'BanPlayer',unban:'UnBanPlayer'};if(!commands[action])throw Error('Unsupported player action.');const response=await this.command(id,commands[action]+' '+accountId);this.event(this.server(id),'player-action',action+' requested.');return response;}
-  async saveDiscord(id,data){const s=this.server(id);if(data.webhook&&!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+$/.test(data.webhook))throw Error('Invalid Discord webhook URL.');const messages={};for(const type of ['starting','ready','stopping','restarting','exited','updating','backup'])messages[type]=cleanString(data.messages?.[type]||'',1800);s.discord={webhook:data.webhook||'',chat:!!data.chat,messages};this.save();}
+  async saveDiscord(id,data){const s=this.server(id);if(data.webhook&&!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+$/.test(data.webhook))throw Error('Invalid Discord webhook URL.');const messages={};for(const type of ['starting','ready','stopping','restarting','exited','updating','backup','countdown'])messages[type]=cleanString(data.messages?.[type]||'',1800);s.discord={webhook:data.webhook||'',chat:!!data.chat,messages};this.save();}
   async saveSettings(data){
     const previous=this.state.settings,p={...previous};
-    for(const key of ['language','theme','steamcmd','botToken','channelId','discordGuildId','discordInbound','discordPanelChannelId','discordPanelAddress','discordPanelAutoIp']){
+    for(const key of ['language','theme','steamcmd','botToken','channelId','discordGuildId','discordInbound','discordPanelChannelId','discordPanelAddress','discordPanelAutoIp','discordPanelMode','restartMessage','skipWarningsWhenEmpty']){
       if(key in data)p[key]=data[key];
     }
     if(!['en','es','pt','ru','zh','ja'].includes(p.language)||!['dark','light'].includes(p.theme))throw Error('Invalid language or theme.');
@@ -336,12 +337,16 @@ class Manager {
     }
     p.discordPanelAutoIp=!!p.discordPanelAutoIp;
     if('backupRetention' in data){p.backupRetention=Number(data.backupRetention);if(!Number.isInteger(p.backupRetention)||p.backupRetention<0||p.backupRetention>500)throw Error('Automatic backups to keep: 0–500 (0 = unlimited).');}
+    if('restartWarnings' in data)p.restartWarnings=typeof data.restartWarnings==='string'?countdown.parseWarnings(data.restartWarnings):countdown.validateWarnings(data.restartWarnings);
+    p.restartMessage=cleanString(p.restartMessage||'',300).trim();if(p.restartMessage&&!p.restartMessage.includes('{time}'))throw Error('The warning message must include {time}.');
+    p.skipWarningsWhenEmpty=p.skipWarningsWhenEmpty!==false;
+    if(!['cards','compact'].includes(p.discordPanelMode||'cards'))throw Error('Invalid panel layout.');
     cleanString(p.botToken,300);cleanString(p.steamcmd,1500);
     this.state.settings=p;
     if(['channelId','botToken','discordInbound','discordGuildId'].some(key=>p[key]!==previous[key])){
       this.discordCursor=discordCursorNow();this.verifiedDiscord=null;this.discordError='';
     }
-    if(['discordPanelChannelId','discordPanelAddress','discordPanelAutoIp','botToken','discordGuildId'].some(key=>p[key]!==previous[key])){
+    if(['discordPanelChannelId','discordPanelAddress','discordPanelAutoIp','discordPanelMode','botToken','discordGuildId'].some(key=>p[key]!==previous[key])){
       this.discordPanel.last=null;this.discordPanel.retry=null;this.discordPanel.status={};
     }
     this.save();
@@ -400,11 +405,16 @@ class Manager {
   }
   scheduleTick(now=new Date()){
     for(const s of this.state.schedules){
-      if(s.enabled===false)continue;const key=schedules.due(s,now);s.pendingRuns||=[];
+      if(s.enabled===false)continue;const action=s.action||'backup';
+      // Restarts and updates begin their in-game countdown early so the server goes down at the scheduled time.
+      const key=schedules.due(s,new Date(now.getTime()+(action==='backup'?0:this.leadSeconds()*1000)));s.pendingRuns||=[];
       if(key&&s.lastQueued!==key){s.pendingRuns.push(key);s.lastQueued=key;this.save();}
       if(!s.pendingRuns.length||this.fleetBusy)continue;const selected=this.state.servers.find(x=>x.id===s.serverId);if(!selected)continue;
-      const members=selected.clusterId?this.state.servers.filter(x=>x.clusterId===selected.clusterId):[selected];if(members.some(x=>this.jobs.has(x.id)))continue;
-      s.lastRun=s.pendingRuns.shift();s.lastError='';this.save();this.backup(s.serverId,'scheduled').catch(e=>{s.lastError=e.message;const server=this.state.servers.find(x=>x.id===s.serverId);this.event(server,'backup-error',e.message);});
+      const members=selected.clusterId?this.state.servers.filter(x=>x.clusterId===selected.clusterId):[selected];if(members.some(x=>this.jobs.has(x.id)||this.plans.has(x.id)||this.countdowns.has(x.id)))continue;
+      s.lastRun=s.pendingRuns.shift();s.lastError='';this.save();
+      const fail=e=>{s.lastError=e.message;const server=this.state.servers.find(x=>x.id===s.serverId);this.event(server,action==='backup'?'backup-error':'schedule-error',e.message);};
+      if(action==='backup')this.backup(s.serverId,'scheduled').catch(fail);
+      else this.plan({ids:[s.serverId],action,warn:true,skipEmpty:false,origin:'schedule'}).then(r=>r.done).then(results=>{const error=results?.[s.serverId];if(error&&!['done','skipped','cancelled'].includes(error))fail(Error(error));}).catch(fail);
     }
   }
   async tick(now=new Date()){
@@ -425,9 +435,85 @@ class Manager {
       await this.pollDiscord().catch(e=>{this.discordError=e.message;});
     }catch(e){this.log('manager',e.message);}finally{this.ticking=false;}
   }
+  leadSeconds(){const list=this.state.settings.restartWarnings||countdown.DEFAULT_WARNINGS;return Math.ceil(Math.max(0,...list)/60)*60;}
+  countdownInfo(id){const c=this.countdowns.get(id);return c?{action:c.action,endsAt:new Date(c.endsAt).toISOString()}:null;}
+  async announce(s,text){
+    // Broadcast shows the warning on screen; ServerChat keeps it in the chat log.
+    for(const command of ['Broadcast','ServerChat']){try{await this.command(s.id,command+' '+text);}catch(e){this.log(s.id,'RCON warning: '+e.message);}}
+  }
+  async sleepUntil(entry,at){while(!entry.cancelled&&this.now()<at)await this.sleep(Math.min(1000,at-this.now()));return !entry.cancelled;}
+  // Warns connected players at each configured interval. Resolves true when the action should go ahead.
+  async countdown(s,action,{warn=true,skipEmpty}={}){
+    const settings=this.state.settings,language=settings.language,warnings=countdown.validateWarnings(settings.restartWarnings||countdown.DEFAULT_WARNINGS),total=warnings[0];
+    skipEmpty??=settings.skipWarningsWhenEmpty!==false;
+    const empty=()=>this.online.has(s.id)&&!Object.values(this.state.players[s.id]||{}).some(p=>p.online);
+    if(!warn||!s.pid||(skipEmpty&&empty()))return true;
+    if(this.countdowns.has(s.id))throw Error('A countdown is already running for this server.');
+    const entry={action,endsAt:this.now()+total*1000,cancelled:false};this.countdowns.set(s.id,entry);
+    try{
+      this.event(s,'countdown',`${action} in ${countdown.formatDuration(total,'en')}; players are being warned in game.`);
+      await this.webhook(s,'countdown',{remaining:countdown.formatDuration(total,language)});
+      for(const offset of warnings){
+        if(!await this.sleepUntil(entry,entry.endsAt-offset*1000))return false;
+        if(!s.pid)return true;
+        if(skipEmpty&&offset!==total&&empty()){this.event(s,'countdown','Nobody is connected; the countdown ended early.');return true;}
+        await this.announce(s,countdown.message('warning',{language,seconds:offset,server:s.name,template:settings.restartMessage,action}));
+      }
+      if(!await this.sleepUntil(entry,entry.endsAt))return false;
+      await this.announce(s,countdown.message('now',{language}));
+      return true;
+    }finally{if(this.countdowns.get(s.id)===entry)this.countdowns.delete(s.id);}
+  }
+  async cancelCountdown(id){
+    const s=this.server(id),entry=this.countdowns.get(id);if(!entry)throw Error('No countdown is running for this server.');
+    entry.cancelled=true;this.countdowns.delete(id);
+    await this.announce(s,countdown.message('cancelled',{language:this.state.settings.language,action:entry.action}));
+    this.event(s,'countdown-cancelled',entry.action+' countdown cancelled.');return true;
+  }
+  // Runs one action across several servers. Countdowns run in parallel; SteamCMD updates run one at a time.
+  async plan({ids,action,warn=true,startAfter=false,skipEmpty,origin='manual'}={}){
+    if(!['start','stop','restart','update'].includes(action))throw Error('Unsupported action.');
+    const servers=[...new Set(Array.isArray(ids)?ids:[])].map(id=>this.server(id));if(!servers.length)throw Error('Select at least one server.');
+    for(const s of servers)if(this.plans.has(s.id)||this.countdowns.has(s.id))throw Error(s.name+': another planned operation is already running.');
+    if(action==='start'){
+      const results={};
+      for(const s of servers){try{await this.start(s.id);results[s.id]='done';}catch(e){results[s.id]=e.message;}}
+      return {results,done:Promise.resolve(results)};
+    }
+    await this.refreshProcesses();
+    const token=crypto.randomUUID();for(const s of servers)this.plans.set(s.id,{token,action,phase:'waiting'});
+    const done=this.runPlan(token,servers,{action,warn,startAfter,skipEmpty,origin});
+    done.catch(e=>this.log('manager','Plan: '+e.message));
+    this.lastPlan=done;
+    return {planned:servers.length,done};
+  }
+  async runPlan(token,servers,{action,warn,startAfter,skipEmpty}){
+    const results={},owned=s=>this.plans.get(s.id)?.token===token;
+    const phase=(s,value)=>{if(owned(s))this.plans.get(s.id).phase=value;};
+    const fail=(s,e)=>{results[s.id]=e.message;this.plans.delete(s.id);this.event(s,'plan-error',action+': '+e.message);};
+    const step=async(list,value,fn)=>Promise.all(list.filter(owned).map(async s=>{phase(s,value);try{await fn(s);}catch(e){fail(s,e);}}));
+    try{
+      const running=servers.filter(s=>s.pid);
+      for(const s of servers)if(!s.pid&&action!=='update'){results[s.id]='skipped';this.plans.delete(s.id);}
+      await step(running,'countdown',async s=>{if(!await this.countdown(s,action,{warn,skipEmpty})){results[s.id]='cancelled';this.plans.delete(s.id);}});
+      if(action==='restart')await step(running,'restarting',async s=>{await this.restart(s.id);results[s.id]='done';});
+      if(action==='stop')await step(running,'stopping',async s=>{await this.stop(s.id);results[s.id]='done';});
+      if(action==='update'){
+        const wasRunning=new Set(running.filter(owned).map(s=>s.id));
+        await step(running,'stopping',s=>this.stop(s.id));
+        for(const s of servers.filter(owned)){
+          phase(s,'queued');while(this.updateBusy)await this.sleep(2000);
+          phase(s,'updating');try{await this.install(s.id);results[s.id]='done';}catch(e){fail(s,e);}
+        }
+        // Servers that were online come back after the update; others only if requested.
+        for(const s of servers.filter(s=>owned(s)&&(startAfter||wasRunning.has(s.id)))){phase(s,'starting');try{await this.start(s.id);}catch(e){fail(s,e);}}
+      }
+      return results;
+    }finally{for(const s of servers)if(owned(s))this.plans.delete(s.id);}
+  }
   async snapshot(){
     for(const s of this.state.servers){const output=[path.join(this.dir,'logs',s.id+'.log'),path.join(s.folder,'ShooterGame','Saved','Logs','ShooterGame.log')].filter(exists);if(output.length){const file=output.at(-1),fd=fs.openSync(file,'r');try{const size=fs.fstatSync(fd).size,buffer=Buffer.alloc(Math.min(size,64000));fs.readSync(fd,buffer,0,buffer.length,Math.max(0,size-buffer.length));this.logs.set(s.id,[buffer.toString('utf8'),...(this.logs.get(s.id)||[]).filter(x=>x.startsWith('RCON:')||x.startsWith('Discord:')).slice(-20)]);}finally{fs.closeSync(fd);}}}
-    return {...this.state,players:Object.fromEntries(Object.entries(this.state.players).map(([id,ps])=>[id,Object.values(ps).map(p=>({...p,online:!!p.online&&this.online.has(id)}))])),servers:this.state.servers.map(s=>({...s,status:this.jobs.get(s.id)||(s.pid?(this.online.has(s.id)?'running':'starting'):'stopped'),version:this.version(s),playerCount:this.online.has(s.id)?Object.values(this.state.players[s.id]||{}).filter(p=>p.online).length:null})),catalog,maps,mapInfo,flags,logs:Object.fromEntries(this.logs),chat:this.chat,discordError:this.discordError,discordPanelStatus:this.discordPanel.status,dataDir:this.dir,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
+    return {...this.state,players:Object.fromEntries(Object.entries(this.state.players).map(([id,ps])=>[id,Object.values(ps).map(p=>({...p,online:!!p.online&&this.online.has(id)}))])),servers:this.state.servers.map(s=>({...s,countdown:this.countdownInfo(s.id),plan:this.plans.get(s.id)?{action:this.plans.get(s.id).action,phase:this.plans.get(s.id).phase}:null,status:this.jobs.get(s.id)||(s.pid?(this.online.has(s.id)?'running':'starting'):'stopped'),version:this.version(s),playerCount:this.online.has(s.id)?Object.values(this.state.players[s.id]||{}).filter(p=>p.online).length:null})),catalog,maps,mapInfo,flags,logs:Object.fromEntries(this.logs),chat:this.chat,discordError:this.discordError,discordPanelStatus:this.discordPanel.status,dataDir:this.dir,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
 }
 for(const name of ['create','importServer','cluster','detachCluster']){const original=Manager.prototype[name];Manager.prototype[name]=async function(...args){if(this.fleetBusy||this.jobs.size)throw Error('Wait for the current operation before changing the server list or cluster.');this.fleetBusy=true;try{return await original.apply(this,args);}finally{this.fleetBusy=false;}};}

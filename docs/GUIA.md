@@ -8,7 +8,7 @@
 1. Descarga el [instalador 1.0.7 para Windows x64](https://github.com/Chispinela/asa-chispi-manager/releases/download/v1.0.7/ASA-Chispi-Manager-Setup-1.0.7.exe).
 2. Ejecuta el instalador, elige el idioma y abre ASA Chispi Manager. El instalador incluye el lector de partidas.
 3. En **Preferencias**, pulsa **Reparar / descargar SteamCMD** o selecciona tu propio `steamcmd.exe`. Prevé espacio para los archivos de ARK, el guardado, las actualizaciones y las copias de seguridad.
-4. Para actualizar el manager, cierra la versión anterior cuando termine cualquier operación y ejecuta el nuevo instalador con la misma cuenta de Windows.
+4. Para actualizar el manager, cierra la versión anterior cuando termine cualquier operación y ejecuta el nuevo instalador con la misma cuenta de Windows. Tus servidores, clústeres, horarios, copias y ajustes de Discord se guardan en `%APPDATA%\asa-chispi-manager\fleet` y el instalador no los toca. Los servidores que estén en marcha siguen funcionando mientras actualizas. Al abrir una versión nueva por primera vez se guarda una copia de la lista de servidores como `manager.json.before-<versión>` en esa misma carpeta.
 
 ## 2. Crear The Island
 
@@ -25,6 +25,17 @@ Dragontopia (diciembre de 2026) ya aparece en la lista de mapas como **Dragontop
 
 ## 3. Configurar y mantener
 
+### Varios servidores a la vez
+
+En **Todos los servidores**, marca la casilla de cada servidor (o **Seleccionar todos**) y pulsa **Arrancar**, **Reiniciar**, **Apagar** o **Actualizar**. Las actualizaciones con SteamCMD se hacen de una en una, con copia de seguridad previa. Los servidores que estaban encendidos se apagan con aviso, se actualizan y vuelven a arrancar solos. Marca **Arrancar también los que estaban apagados** si quieres encenderlos todos al terminar.
+
+### Avisos de reinicio dentro del juego
+
+Al reiniciar, apagar o actualizar un servidor encendido, el manager avisa a los jugadores en pantalla y en el chat. Por defecto avisa a los 10 minutos, 5 minutos, 2 minutos, 1 minuto y 10 segundos. Puedes cambiar esos tiempos y el mensaje en **Preferencias → Avisos en el juego antes de reiniciar**. Usa `{time}` para el tiempo que queda y `{server}` para el nombre. Mientras dura la cuenta atrás, la tarjeta del servidor muestra el tiempo restante y un botón **Cancelar**, que también avisa a los jugadores de que se ha cancelado. Si no hay nadie conectado, el servidor no espera, salvo que desactives esa opción.
+
+En **Respaldos → Horarios** puedes programar **Reinicio con avisos** o **Actualizar y reiniciar con avisos**. La cuenta atrás empieza antes para que el servidor se cierre justo a la hora indicada.
+
+
 - **Contraseña de entrada.** Detén el servidor y entra en **Configuración → Servidor y arranque**. Escribe la nueva contraseña, deja el campo vacío para conservar la actual o marca **Quitar contraseña del servidor**. Guarda y arranca el servidor.
 - **Archivos INI.** En **Configuración** puedes buscar claves habituales en el catálogo o editar directamente `GameUserSettings.ini`, `Game.ini` y `Engine.ini`. El catálogo es orientativo. Consulta la [wiki de configuración de ARK](https://ark.wiki.gg/wiki/Server_configuration) para el significado y la compatibilidad de cada clave.
 - **Mods.** Abre **Mods** y escribe los IDs numéricos de los proyectos de CurseForge en orden. Guarda con el servidor detenido y revisa el registro del siguiente arranque.
@@ -39,7 +50,7 @@ Dragontopia (diciembre de 2026) ya aparece en la lista de mapas como **Dragontop
 
 ### Avisos de arranque, parada y reinicio
 
-Abre **Discord y chat** en el servidor elegido. Pega la URL del webhook en su campo, personaliza los avisos y guarda. Usa `{server}`, `{map}` y `{time}` para incorporar los datos del evento. Si dejas un texto vacío, ese aviso se omite.
+Abre **Discord y chat** en el servidor elegido. Pega la URL del webhook en su campo, personaliza los avisos y guarda. Usa `{server}`, `{map}` y `{time}` para incorporar los datos del evento. El aviso **Cuenta atrás iniciada** admite también `{remaining}`, el tiempo hasta el reinicio. Si dejas un texto vacío, ese aviso se omite.
 
 ### Chat de Discord con ARK
 
@@ -50,7 +61,7 @@ Abre **Discord y chat** en el servidor elegido. Pega la URL del webhook en su ca
 
 ### Panel de servidores
 
-En **Discord y chat → Panel de servidores en directo**, indica el ID del canal del panel. Activa la detección automática de IPv4 pública o configura una IP o dominio fijo. Da al bot permisos para ver y enviar mensajes, insertar enlaces y adjuntar archivos. El bot edita sus tarjetas con estado, versión, tiempo activo, dirección y jugadores conectados. El canal debe ser visible solo para el público con el que quieras compartir esos datos.
+En **Discord y chat → Panel de servidores en directo**, indica el ID del canal del panel. Activa la detección automática de IPv4 pública o configura una IP o dominio fijo. Da al bot permisos para ver y enviar mensajes, insertar enlaces y adjuntar archivos. El bot edita sus tarjetas con estado, versión, tiempo activo, dirección, jugadores conectados (con barra de ocupación), clúster, número de mods y el próximo reinicio programado. Muestra también cuándo un servidor se está actualizando, haciendo copia o reiniciando, y la cuenta atrás con la hora exacta del reinicio. Con varios servidores, el primer mensaje es un resumen con los servidores en línea y el total de jugadores. En **Diseño del panel** puedes elegir **Compacto** para ver todos los servidores en un solo mensaje. El canal debe ser visible solo para el público con el que quieras compartir esos datos.
 
 Para compartir chat entre mapas, asigna el mismo **Grupo de chat** a los servidores participantes. El manager añade el mapa de origen al nombre disponible del jugador.
 
