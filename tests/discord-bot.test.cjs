@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),os=require('node:os'),path=require('node:path');const {Manager}=require('../src/core/manager.cjs');
 function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'asa-bot-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const m=new Manager(path.join(root,'manager'));m.state.settings={...m.state.settings,botToken:'TEST-TOKEN',channelId:'1000000000000000011',discordGuildId:'1000000000000000022'};return m;}
-test('game chat can use the bot without a webhook, with character/map and no mentions',async t=>{const m=fixture(t),original=global.fetch;t.after(()=>global.fetch=original);const posted=[];global.fetch=async(url,options)=>{if(url.endsWith('/users/@me'))return {ok:true,json:async()=>({id:'123',username:'Test bot',bot:true})};if(url.endsWith('/channels/1000000000000000011'))return {ok:true,json:async()=>({id:'1000000000000000011',guild_id:'1000000000000000022',name:'asa-bot'})};if(options.method==='POST'){posted.push(JSON.parse(options.body));return {ok:true,json:async()=>({id:'456'})};}return {ok:true,json:async()=>[]};};m.command=async()=>'Platform (Survivor): Hello @everyone';await m.pollChat({id:'server',name:'Island',map:'TheIsland_WP',discord:{chat:true,webhook:''}});assert.equal(posted.length,1);assert.equal(posted[0].content,'Survivor (TheIsland_WP): Hello @everyone');assert.deepEqual(posted[0].allowed_mentions,{parse:[]});});
+test('game chat can use the bot without a webhook, with character/map and no mentions',async t=>{const m=fixture(t),original=global.fetch;t.after(()=>global.fetch=original);const posted=[];global.fetch=async(url,options)=>{if(url.endsWith('/users/@me'))return {ok:true,json:async()=>({id:'123',username:'Test bot',bot:true})};if(url.endsWith('/channels/1000000000000000011'))return {ok:true,json:async()=>({id:'1000000000000000011',guild_id:'1000000000000000022',name:'asa-bot'})};if(options.method==='POST'){posted.push(JSON.parse(options.body));return {ok:true,json:async()=>({id:'456'})};}return {ok:true,json:async()=>[]};};m.command=async()=>'Platform (Survivor): Hello @everyone';await m.pollChat({id:'server',name:'Island',map:'TheIsland_WP',discord:{chat:true,webhook:''}});assert.equal(posted.length,1);assert.equal(posted[0].content,'Survivor (The Island): Hello @everyone');assert.deepEqual(posted[0].allowed_mentions,{parse:[]});});
 test('bot verifies the requested Discord server before sending a test message',async t=>{const m=fixture(t),original=global.fetch;t.after(()=>global.fetch=original);let sent=false;global.fetch=async(url,options)=>{if(options.method==='POST')sent=true;return {ok:true,json:async()=>url.endsWith('/users/@me')?{bot:true,id:'bot',username:'test'}:{id:'1000000000000000011',guild_id:'999999999999999999'}};};await assert.rejects(m.postBotChat('test'),/different Discord server/);assert.equal(sent,false);});
 
 const panelPayload=body=>JSON.parse(body instanceof FormData?body.get('payload_json'):body);
@@ -32,7 +32,7 @@ test('live panel resumes its message and refreshes the game endpoint and player 
   assert.equal(first.image.url,'attachment://discord-banner.png');
   assert.equal(first.thumbnail.url,'attachment://icon-256.png');
   assert.equal(fieldValue(first,'Dirección de conexión'),'`198.51.100.1:7777`');
-  assert.equal(fieldValue(first,'Jugadores'),'`1/10`');
+  assert.equal(fieldValue(first,'Jugadores'),'`1/10`\n▰▱▱▱▱▱▱▱▱▱');
   assert.equal(fieldValue(first,'Jugadores conectados'),'Survivor @everyone');
   assert.doesNotMatch(JSON.stringify(first),/secretAccount|Player One/);
   assert.deepEqual(updates[0].allowed_mentions,{parse:[]});
@@ -44,7 +44,7 @@ test('live panel resumes its message and refreshes the game endpoint and player 
   assert.equal(updates[1].method,'PATCH');
   assert.equal(updates[1].endpoint,`/channels/${channel}/messages/1000000000000000044`);
   assert.equal(fieldValue(updates[1].embeds[0],'Dirección de conexión'),'`198.51.100.2:7777`');
-  assert.equal(fieldValue(updates[1].embeds[0],'Jugadores'),'`0/10`');
+  assert.equal(fieldValue(updates[1].embeds[0],'Jugadores'),'`0/10`\n▱▱▱▱▱▱▱▱▱▱');
   assert.doesNotMatch(JSON.stringify(updates[1].embeds[0]),/Survivor/);
   next.online.clear();
   await next.discordPanel.update();
@@ -83,4 +83,31 @@ test('live panel paginates long rosters, replaces a deleted page and retires sur
   await m.discordPanel.update();
   assert.equal(messages.size,1);
   assert.doesNotMatch(JSON.stringify([...messages.values()][0]),/Survivor/);
+});
+
+test('panel shows a summary, countdowns, schedules and busy states for several servers',async t=>{
+  const {renderCards}=require('../src/core/discord-panel.cjs');
+  const m=fixture(t);m.version=()=>({gameVersion:'96.9'});
+  m.state.servers=[
+    {id:'a',name:'Island',map:'TheIsland_WP',port:7777,pid:1,maxPlayers:10,mods:['123456']},
+    {id:'b',name:'Dragons',map:'Dragontopia_WP',port:7787,pid:null,maxPlayers:20},
+    {id:'c',name:'Center',map:'TheCenter_WP',port:7797,pid:3,maxPlayers:10}
+  ];
+  m.state.players.a={x:{online:true,characterName:'Rex'}};m.online.add('a');m.online.add('c');
+  m.countdowns.set('a',{action:'restart',endsAt:Date.parse('2026-12-16T10:10:00Z')});
+  m.jobs.set('b','updating');m.jobs.set('c','backup');
+  m.state.schedules=[{id:'s',serverId:'a',action:'restart',days:[0,1,2,3,4,5,6],times:['04:00']}];
+  const cards=renderCards(m,'198.51.100.1','es','cards',Date.parse('2026-12-16T09:00:00Z'));
+  assert.equal(cards.length,4);
+  assert.match(cards[0].embed.description,/^1\/3 servidores en línea · 1 jugadores conectados$/);
+  assert.deepEqual(cards[0].media,['thumbnail','image']);
+  assert.deepEqual(cards[1].media,['thumbnail']);
+  assert.match(fieldValue(cards[1].embed,'Estado'),/⏳ Reinicio en <t:\d+:R>/);
+  assert.match(fieldValue(cards[1].embed,'Próximo programado'),/^Reinicio · <t:\d+:f>/);
+  assert.equal(fieldValue(cards[1].embed,'Mods'),'1');
+  assert.match(fieldValue(cards[2].embed,'Estado'),/Actualizando/);
+  assert.match(fieldValue(cards[3].embed,'Estado'),/copia de seguridad/);
+  const compact=renderCards(m,'198.51.100.1','es','compact',Date.parse('2026-12-16T09:00:00Z'));
+  assert.equal(compact.length,1);assert.equal(compact[0].embed.fields.length,3);
+  assert.match(compact[0].embed.fields[0].value,/Rex/);
 });

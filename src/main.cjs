@@ -21,10 +21,10 @@ function protect(value,mode){
 async function choose(kind){const options=kind==='folder'?{properties:['openDirectory','createDirectory']}:{properties:['openFile'],filters:kind==='steamcmd'?[{name:'SteamCMD',extensions:['exe']}]:kind==='snapshot'?[{name:'JSON',extensions:['json']}]:kind==='savegame'?[{name:'ASA world save',extensions:['ark']}]:[{name:'Configuration',extensions:['ini','json','html']}]};const r=await dialog.showOpenDialog(window,options);return r.canceled?null:r.filePaths[0];}
 function register(){
   const routes={
-    snapshot:()=>manager.snapshot(),choose:kind=>choose(kind),
+    snapshot:async()=>({...await manager.snapshot(),appVersion:app.getVersion()}),choose:kind=>choose(kind),
     inspect:folder=>manager.inspectFolder(folder),create:data=>manager.create(data),import:data=>manager.importServer(data),
     update:({id,patch})=>manager.updateServer(id,patch),configs:id=>manager.configs(id),saveConfig:({id,...data})=>manager.saveConfig(id,data),saveConfigs:({id,files})=>manager.saveConfigs(id,files),downloadSteam:()=>manager.downloadSteam(),
-    start:id=>manager.start(id),stop:id=>manager.stop(id),restart:id=>manager.restart(id),install:id=>manager.install(id),steamConsole:id=>manager.steamConsole(id),
+    start:id=>manager.start(id),plan:async data=>{const r=await manager.plan(data);return {planned:r.planned??0,results:r.results||null};},cancelCountdown:id=>manager.cancelCountdown(id),stop:id=>manager.stop(id),restart:id=>manager.restart(id),install:id=>manager.install(id),steamConsole:id=>manager.steamConsole(id),
     command:async({id,text})=>{const result=await manager.command(id,text);manager.event(manager.server(id),'command',text.split(/\s/)[0]+' executed via RCON.');return result;},
     players:id=>manager.refreshPlayers(id),readSave:({id,file})=>manager.readSave(id,file,app.isPackaged?path.join(process.resourcesPath,'reader'):path.join(__dirname,'..','tools')),metadata:({id,...data})=>manager.playerMetadata(id,data),admin:({id,...data})=>manager.admin(id,data),playerAction:({id,...data})=>manager.playerAction(id,data),
     backup:id=>manager.backup(id),restore:({id,backupId})=>manager.restore(id,backupId),schedule:data=>manager.saveSchedule(data),removeSchedule:id=>manager.removeSchedule(id),
@@ -51,6 +51,8 @@ if(primaryInstance)app.whenReady().then(async()=>{
   try{manager=new Manager(path.join(app.getPath('userData'),'fleet'),{encode:x=>protect(x,'encode'),decode:x=>protect(x,'decode'),notify:event=>{if(window&&!window.isDestroyed())window.webContents.send('asa:event',event);}});}
   catch(e){startup?.destroy();dialog.showErrorBox('ASA Chispi Manager',e.message);app.quit();return;}
   if(startupError)manager.log('manager','Startup screen: '+startupError);
+  // Keep a copy of the server list from the previous version before an upgrade touches it.
+  try{if(manager.state.appVersion!==app.getVersion()){if(fs.existsSync(manager.file))fs.copyFileSync(manager.file,manager.file+'.before-'+app.getVersion());manager.state.appVersion=app.getVersion();manager.save();}}catch(e){manager.log('manager','Upgrade copy: '+e.message);}
   window=new BrowserWindow({show:false,width:1480,height:980,minWidth:1080,minHeight:720,backgroundColor:preferences.theme==='light'?'#f4f0fb':'#100d1b',title:'ASA Chispi Manager',icon:path.join(__dirname,'..','assets','icon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   register();window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,url)=>{if(url!==window.webContents.getURL())event.preventDefault();});
   startup?.status('startup-servers');await manager.refreshProcesses().catch(e=>manager.log('manager',e.message));
@@ -62,7 +64,7 @@ if(primaryInstance)app.whenReady().then(async()=>{
   });
   await Promise.all([window.loadURL(pathToFileURL(path.join(__dirname,'ui','index.html')).href),rendererReady]);if(startup)await startup.finish(window);else window.show();
   timer=setInterval(()=>manager.tick(),15000);scheduleTimer=setInterval(()=>manager.scheduleTick(),15000);manager.tick();
-  let closing=false;window.on('close',async e=>{if(closing)return;if(manager.jobs.size||manager.updateBusy){e.preventDefault();await dialog.showMessageBox(window,{type:'info',message:'An operation is in progress. Wait for it to finish before closing.'});return;}
+  let closing=false;window.on('close',async e=>{if(closing)return;if(manager.jobs.size||manager.updateBusy||manager.plans.size||manager.countdowns.size){e.preventDefault();await dialog.showMessageBox(window,{type:'info',message:'An operation is in progress. Wait for it to finish before closing.'});return;}
     const running=manager.state.servers.some(s=>s.pid);if(running){e.preventDefault();const r=await dialog.showMessageBox(window,{type:'question',buttons:['Keep manager open','Close manager'],defaultId:0,cancelId:0,message:'Servers will keep running. Scheduled backups and Discord/chat bridges stop when the manager is closed.'});if(r.response===1){closing=true;window.close();}}});
 }).catch(e=>{startup?.destroy();dialog.showErrorBox('ASA Chispi Manager',e.message);app.quit();});
 app.on('second-instance',()=>{if(window?.isVisible()){if(window.isMinimized())window.restore();window.focus();}else if(startup&&!startup.window.isDestroyed()){startup.window.show();startup.window.focus();}});

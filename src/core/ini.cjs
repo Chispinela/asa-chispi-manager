@@ -33,10 +33,20 @@ function atomic(file, data) {
   fs.mkdirSync(path.dirname(file),{recursive:true}); const tmp=file+'.'+crypto.randomUUID()+'.tmp';
   try {fs.writeFileSync(tmp,data); fs.renameSync(tmp,file);} finally {if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
 }
+// Each save leaves a dated .bak next to the INI; keep only the newest ones so the folder does not grow forever.
+const KEEP_INI_BACKUPS=25;
+function pruneBackups(file, keep=KEEP_INI_BACKUPS) {
+  try {
+    const dir=path.dirname(file), prefix=path.basename(file)+'.chispi-';
+    const list=fs.readdirSync(dir).filter(n=>n.startsWith(prefix)&&n.endsWith('.bak')).map(n=>({n,t:Number(n.slice(prefix.length).split('-')[0])||0})).sort((a,b)=>b.t-a.t);
+    for(const {n} of list.slice(keep)) fs.unlinkSync(path.join(dir,n));
+  } catch {}
+}
 function write(file, text, expected) {
   const original=read(file); if(expected!==undefined && hash(original.text)!==expected) throw Error('File changed on disk. Reload before saving.');
   if(fs.existsSync(file)) {const backup=file+'.chispi-'+Date.now()+'-'+crypto.randomUUID().slice(0,6)+'.bak';fs.copyFileSync(file,backup);}
+  pruneBackups(file);
   const bom=original.bom?Buffer.from(original.encoding==='utf16le'?[255,254]:[239,187,191]):Buffer.alloc(0);
   atomic(file,Buffer.concat([bom,Buffer.from(text,original.encoding)]));
 }
-module.exports={decode,read,get,set,hash,atomic,write};
+module.exports={decode,read,get,set,hash,atomic,write,pruneBackups};

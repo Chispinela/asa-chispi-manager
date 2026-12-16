@@ -21,7 +21,25 @@ add(game,mode,'rules','number',`MaxNumberOfPlayersInTribe MaxAlliancesPerTribe M
 add(game,mode,'advanced','text',`ConfigOverrideItemCraftingCosts ConfigOverrideItemMaxQuantity ConfigOverrideSupplyCrateItems OverrideNamedEngramEntries OverrideEngramEntries EngramEntryAutoUnlocks DinoSpawnWeightMultipliers ConfigAddNPCSpawnEntriesContainer ConfigSubtractNPCSpawnEntriesContainer ConfigOverrideNPCSpawnEntriesContainer NPCReplacements DinoClassDamageMultipliers DinoClassResistanceMultipliers TamedDinoClassDamageMultipliers TamedDinoClassResistanceMultipliers TamedDinoClassStaminaMultipliers HarvestResourceItemAmountClassMultipliers PreventDinoTameClassNames PreventDinoClassNames AllowedDinoClassNamesOverride OverridePlayerLevelEngramPoints LevelExperienceRampOverrides`,'');
 for(const base of ['PerLevelStatsMultiplier_Player','PerLevelStatsMultiplier_DinoWild','PerLevelStatsMultiplier_DinoTamed','PerLevelStatsMultiplier_DinoTamed_Add','PerLevelStatsMultiplier_DinoTamed_Affinity','PlayerBaseStatMultipliers'])
   for(let i=0;i<12;i++)catalog.push({file:game,section:mode,group:'stats',type:'number',key:`${base}[${i}]`,source:'https://ark.wiki.gg/wiki/Server_configuration'});
-const maps=['TheIsland_WP','TheCenter_WP','ScorchedEarth_WP','Ragnarok_WP','Aberration_WP','Extinction_WP','Valguero_WP','Astraeos_WP','Genesis_WP','LostColony_WP','BobsMissions_WP'];
+// Official ASA map packages. `paid` marks premium DLC maps: the server needs nothing extra,
+// but players must own the DLC to play/tame there (Dragontopia: see https://ark.wiki.gg/wiki/Dragontopia).
+const mapInfo=[
+  {id:'TheIsland_WP',name:'The Island'},
+  {id:'TheCenter_WP',name:'The Center'},
+  {id:'ScorchedEarth_WP',name:'Scorched Earth'},
+  {id:'Ragnarok_WP',name:'Ragnarok'},
+  {id:'Aberration_WP',name:'Aberration'},
+  {id:'Extinction_WP',name:'Extinction'},
+  {id:'Valguero_WP',name:'Valguero'},
+  {id:'Astraeos_WP',name:'Astraeos',paid:true},
+  {id:'Genesis_WP',name:'Genesis'},
+  {id:'LostColony_WP',name:'Lost Colony',paid:true},
+  {id:'Dragontopia_WP',name:'Dragontopia',paid:true},
+  {id:'BobsMissions_WP',name:'Club ARK (Bob\'s Missions)'}
+];
+const maps=mapInfo.map(m=>m.id);
+// Friendly label for any map package, including custom/mod maps (e.g. MyMap_WP -> My Map).
+function mapLabel(id){const known=mapInfo.find(m=>m.id.toLowerCase()===String(id||'').toLowerCase());return known?known.name:String(id||'').replace(/_WP$/i,'').replace(/([a-z])([A-Z])/g,'$1 $2');}
 // Only switches explicitly marked ASA by the wiki are offered here. Custom switches remain available.
 const flags=['NoBattlEye','NoWildBabies','AutoDestroyStructures','EnableIdlePlayerKick','servergamelog','servergamelogincludetribelogs','ServerRCONOutputTribeLogs','AlwaysTickDedicatedSkeletalMeshes','DisableCustomCosmetics','DoCustomCosmeticValidation','NoTransferFromFiltering','ServerUseEventColors','UseServerNetSpeedCheck','UnstasisDinoObstructionCheck','StasisKeepControllers','disabledinonetrangescaling'];
-module.exports={catalog,maps,flags};
+module.exports={catalog,maps,mapInfo,mapLabel,flags};
