@@ -89,3 +89,14 @@ test('scheduled restarts start the countdown early so the server goes down on ti
   m.scheduleTick(new Date(2026,11,16,3,50));assert.equal(planned.length,1);
   assert.equal(schedules.nextRun({days:[3],times:['04:00']},new Date(2026,11,16,3,0)).getHours(),4);
 });
+
+test('a backup of a running server warns players before closing it, and can be cancelled',async t=>{
+  const {m,sent,elapsed}=fixture(t,1);const backed=[];
+  m.backupInternal=async s=>{backed.push(s.id);return {id:'b'};};m.stopInternal=async s=>{s.pid=null;};m.startInternal=async s=>{s.pid=5;};
+  await m.backup('s0','scheduled');
+  assert.deepEqual(backed,['s0']);assert.equal(elapsed(),600);
+  assert.match(sent.find(x=>x.text.startsWith('Broadcast')).text,/copia de seguridad en 10 minutos/);
+  const realSleep=m.sleep;m.sleep=async ms=>{await realSleep(ms);if(m.countdowns.has('s0'))await m.cancelCountdown('s0');};
+  await assert.rejects(m.backup('s0'),/cancelled during the countdown/);
+  assert.equal(backed.length,1);assert.equal(m.jobs.size,0);
+});

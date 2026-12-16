@@ -250,6 +250,11 @@ class Manager {
   async fileHash(file){return new Promise((resolve,reject)=>{const hash=crypto.createHash('sha256'),stream=fs.createReadStream(file);stream.on('data',d=>hash.update(d));stream.on('error',reject);stream.on('end',()=>resolve(hash.digest('hex')));});}
   async backup(id,reason='manual'){
     const s=this.server(id),members=s.clusterId?this.state.servers.filter(x=>x.clusterId===s.clusterId):[s];
+    if(this.fleetBusy||members.some(x=>this.jobs.has(x.id)||this.countdowns.has(x.id)))throw Error('A server in this backup group is busy.');
+    // Running servers close for the backup, so warn their players first, as for a restart.
+    await this.refreshProcesses().catch(()=>{});
+    const warned=await Promise.all(members.filter(m=>m.pid).map(m=>this.countdown(m,'backup')));
+    if(warned.includes(false))throw Error('Backup cancelled during the countdown.');
     if(this.fleetBusy||members.some(x=>this.jobs.has(x.id)))throw Error('A server in this backup group is busy.');
     for(const m of members)this.jobs.set(m.id,'backup');const restart=[];let result,operationError;const restartErrors=[];
     try{await this.refreshProcesses();for(const m of members){if(m.pid){restart.push(m);await this.stopInternal(m);}}result=await this.backupInternal(s,reason);}catch(e){operationError=e;}
@@ -406,13 +411,13 @@ class Manager {
   scheduleTick(now=new Date()){
     for(const s of this.state.schedules){
       if(s.enabled===false)continue;const action=s.action||'backup';
-      // Restarts and updates begin their in-game countdown early so the server goes down at the scheduled time.
-      const key=schedules.due(s,new Date(now.getTime()+(action==='backup'?0:this.leadSeconds()*1000)));s.pendingRuns||=[];
+      // Backups, restarts and updates begin their in-game countdown early so the server goes down at the scheduled time.
+      const key=schedules.due(s,new Date(now.getTime()+this.leadSeconds()*1000));s.pendingRuns||=[];
       if(key&&s.lastQueued!==key){s.pendingRuns.push(key);s.lastQueued=key;this.save();}
       if(!s.pendingRuns.length||this.fleetBusy)continue;const selected=this.state.servers.find(x=>x.id===s.serverId);if(!selected)continue;
       const members=selected.clusterId?this.state.servers.filter(x=>x.clusterId===selected.clusterId):[selected];if(members.some(x=>this.jobs.has(x.id)||this.plans.has(x.id)||this.countdowns.has(x.id)))continue;
       s.lastRun=s.pendingRuns.shift();s.lastError='';this.save();
-      const fail=e=>{s.lastError=e.message;const server=this.state.servers.find(x=>x.id===s.serverId);this.event(server,action==='backup'?'backup-error':'schedule-error',e.message);};
+      const fail=e=>{if(/cancelled during the countdown/.test(e.message))return;s.lastError=e.message;const server=this.state.servers.find(x=>x.id===s.serverId);this.event(server,action==='backup'?'backup-error':'schedule-error',e.message);};
       if(action==='backup')this.backup(s.serverId,'scheduled').catch(fail);
       else this.plan({ids:[s.serverId],action,warn:true,skipEmpty:false,origin:'schedule'}).then(r=>r.done).then(results=>{const error=results?.[s.serverId];if(error&&!['done','skipped','cancelled'].includes(error))fail(Error(error));}).catch(fail);
     }
@@ -447,7 +452,8 @@ class Manager {
     const settings=this.state.settings,language=settings.language,warnings=countdown.validateWarnings(settings.restartWarnings||countdown.DEFAULT_WARNINGS),total=warnings[0];
     skipEmpty??=settings.skipWarningsWhenEmpty!==false;
     const empty=()=>this.online.has(s.id)&&!Object.values(this.state.players[s.id]||{}).some(p=>p.online);
-    if(!warn||!s.pid||(skipEmpty&&empty()))return true;
+    // Without RCON nobody can be warned, so there is nothing to wait for.
+    if(!warn||!s.pid||!this.online.has(s.id)||(skipEmpty&&empty()))return true;
     if(this.countdowns.has(s.id))throw Error('A countdown is already running for this server.');
     const entry={action,endsAt:this.now()+total*1000,cancelled:false};this.countdowns.set(s.id,entry);
     try{
